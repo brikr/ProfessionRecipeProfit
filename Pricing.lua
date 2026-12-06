@@ -55,8 +55,8 @@ function Pricing.FormatMoney(copper)
   return GetMoneyString(copper, true)
 end
 
--- Compact form for list rows, e.g. "1.5g", "45s", "7c".
-function Pricing.FormatShort(copper)
+-- Compact form for list rows, e.g. "+1.5g", "-45s", "+7c". Pass unsigned to drop the sign.
+function Pricing.FormatShort(copper, unsigned)
   local amount = math.abs(copper)
   local text
   if amount >= COPPER_PER_GOLD * 100 then
@@ -67,6 +67,9 @@ function Pricing.FormatShort(copper)
     text = string.format("%ds", amount / COPPER_PER_SILVER)
   else
     text = string.format("%dc", amount)
+  end
+  if unsigned then
+    return text
   end
   return (copper < 0 and "-" or "+") .. text
 end

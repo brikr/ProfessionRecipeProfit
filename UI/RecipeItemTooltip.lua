@@ -27,7 +27,7 @@ local function PlayerHasProfession(skillLine)
 end
 
 TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
-  if tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip then
+  if (tooltip ~= GameTooltip and tooltip ~= ItemRefTooltip) or ns.UI.suppressRecipeItemTooltip then
     return
   end
   local itemID = data and data.id
@@ -43,6 +43,7 @@ TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tool
   local itemName = data.lines and data.lines[1] and data.lines[1].leftText
   local recipe = ns.Recipes.GetForRecipeItem(itemID, itemName)
   if recipe then
+    ns.Recipes.RememberRecipeItem(recipe.spellID, itemID, data.lines)
     ns.UI.AddTooltipLines(tooltip, recipe)
   elseif not ns.db.nameIndex[skillLine] then
     ns.UI.AddTooltipHint(tooltip, "Open this profession's window once to load recipe data")

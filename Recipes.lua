@@ -76,21 +76,93 @@ local function UpdateNameIndex()
     return
   end
   local entry = ns.db.nameIndex[professionID]
+  local byName
   if entry and entry.count == #recipeIDs then
     ns.Debug("name index for profession %d up to date (%d recipes)", professionID, #recipeIDs)
-    return
+  else
+    byName = {}
   end
 
-  local byName = {}
+  -- Learned status changes without the recipe count changing, so this is rescanned every time.
+  local unlearned = {}
+  local categoryNames = {}
   for _, recipeID in ipairs(recipeIDs) do
     local recipeInfo = C_TradeSkillUI.GetRecipeInfo(recipeID)
-    if recipeInfo and recipeInfo.name then
-      byName[recipeInfo.name] = recipeID
+    if recipeInfo then
+      if byName and recipeInfo.name then
+        byName[recipeInfo.name] = recipeID
+      end
+      if recipeInfo.learned == false and not recipeInfo.hiddenUnlessLearned then
+        if #unlearned == 0 and ns.db.debug then
+          -- Shows which fields this client provides (e.g. if a skill requirement exists).
+          local keys = {}
+          for key, value in pairs(recipeInfo) do
+            table.insert(keys, key .. "=" .. tostring(value))
+          end
+          table.sort(keys)
+          ns.Debug("recipeInfo fields: %s", table.concat(keys, ", "))
+        end
+        local categoryID = recipeInfo.categoryID
+        if categoryID and categoryNames[categoryID] == nil then
+          local categoryInfo = C_TradeSkillUI.GetCategoryInfo and C_TradeSkillUI.GetCategoryInfo(categoryID)
+          categoryNames[categoryID] = categoryInfo and categoryInfo.name or false
+        end
+        table.insert(unlearned, {
+          recipeID = recipeID,
+          icon = recipeInfo.icon,
+          category = categoryID and categoryNames[categoryID] or nil,
+        })
+      end
     end
   end
-  ns.db.nameIndex[professionID] = { count = #recipeIDs, name = info.professionName, byName = byName }
-  ns.Debug("indexed %d recipes for profession %d", #recipeIDs, professionID)
+
+  if byName then
+    ns.db.nameIndex[professionID] = { count = #recipeIDs, name = info.professionName, byName = byName }
+    ns.Debug("indexed %d recipes for profession %d", #recipeIDs, professionID)
+  end
+
+  local characterKey = ns.CharacterKey()
+  ns.db.unlearned[characterKey] = ns.db.unlearned[characterKey] or {}
+  ns.db.unlearned[characterKey][professionID] = { name = info.professionName, scanned = time(), recipes = unlearned }
+  ns.Debug("%d unlearned recipes for profession %d", #unlearned, professionID)
+  if ns.UI.RefreshUnlearned then
+    ns.UI.RefreshUnlearned()
+  end
 end
+
+-- Unlearned recipes ------------------------------------------------------------
+
+-- professionID -> { name, scanned, recipes } for the current character.
+function Recipes.GetUnlearned()
+  return ns.db.unlearned[ns.CharacterKey()] or {}
+end
+
+local IsSpellKnown = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsPlayerSpell
+
+function Recipes.IsLearned(recipeID)
+  return IsSpellKnown and IsSpellKnown(recipeID) or false
+end
+
+-- Learning a recipe away from the profession window (e.g. at a trainer) doesn't rescan,
+-- so drop it from the saved list directly.
+local function OnSpellLearned(spellID)
+  if type(spellID) ~= "number" then
+    return
+  end
+  for _, profession in pairs(Recipes.GetUnlearned()) do
+    for i = #profession.recipes, 1, -1 do
+      if profession.recipes[i].recipeID == spellID then
+        table.remove(profession.recipes, i)
+        ns.Debug("learned recipe %d", spellID)
+        if ns.UI.RefreshUnlearned then
+          ns.UI.RefreshUnlearned()
+        end
+      end
+    end
+  end
+end
+ns.RegisterEvent("NEW_RECIPE_LEARNED", OnSpellLearned)
+ns.RegisterEvent("LEARNED_SPELL_IN_SKILL_LINE", OnSpellLearned)
 
 -- The event fires in bursts; handle each burst once.
 local updatePending = false
@@ -138,6 +210,83 @@ function Recipes.GetForRecipeItem(itemID, itemName)
   end
   return Recipes.Get(spellID)
 end
+
+-- Recipe item / skill requirement memory -----------------------------------------
+-- Recipe data has no link back to its recipe item or required skill, so both are
+-- remembered whenever they're seen (recipe item tooltips, trainer visits).
+
+local function GetExtra(spellID, create)
+  local extra = ns.db.recipeExtra[spellID]
+  if not extra and create then
+    extra = {}
+    ns.db.recipeExtra[spellID] = extra
+  end
+  return extra
+end
+
+local function SetSkillRequirement(spellID, skill)
+  skill = tonumber(skill)
+  if not skill or skill <= 0 then
+    return
+  end
+  local extra = GetExtra(spellID, true)
+  if extra.skill ~= skill then
+    extra.skill = skill
+    ns.Debug("recipe %d requires skill %d", spellID, skill)
+  end
+end
+
+-- "Requires %s (%d)" -> "^Requires (.+) %((%d+)%)$"
+local SKILL_PATTERN
+if ITEM_MIN_SKILL then
+  local pattern = ITEM_MIN_SKILL:gsub("([%(%)%.%-%+%[%]%^%$%*%?])", "%%%1")
+  pattern = pattern:gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)")
+  SKILL_PATTERN = "^" .. pattern .. "$"
+end
+
+function Recipes.RememberRecipeItem(spellID, itemID, tooltipLines)
+  local extra = GetExtra(spellID, true)
+  extra.item = itemID
+  if SKILL_PATTERN and tooltipLines then
+    for _, line in ipairs(tooltipLines) do
+      local _, skill = (line.leftText or ""):match(SKILL_PATTERN)
+      if skill then
+        SetSkillRequirement(spellID, skill)
+        break
+      end
+    end
+  end
+end
+
+function Recipes.GetRecipeItem(spellID)
+  local extra = GetExtra(spellID)
+  return extra and extra.item
+end
+
+function Recipes.GetSkillRequirement(spellID)
+  local extra = GetExtra(spellID)
+  return extra and extra.skill
+end
+
+-- Record the skill requirement of every recipe the trainer lists.
+local function ScanTrainer()
+  if not (GetNumTrainerServices and GetTrainerServiceSkillReq) then
+    return
+  end
+  for index = 1, GetNumTrainerServices() do
+    local name, _, serviceType = GetTrainerServiceInfo(index)
+    local spellID = name and serviceType ~= "header" and Recipes.FindByName(name)
+    if spellID then
+      local _, skill = GetTrainerServiceSkillReq(index)
+      SetSkillRequirement(spellID, skill)
+    end
+  end
+  if ns.UI.RefreshUnlearned then
+    ns.UI.RefreshUnlearned()
+  end
+end
+ns.RegisterEvent("TRAINER_SHOW", ScanTrainer)
+ns.RegisterEvent("TRAINER_UPDATE", ScanTrainer)
 
 -- Trainer services ---------------------------------------------------------------
 

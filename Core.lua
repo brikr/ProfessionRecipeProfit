@@ -14,6 +14,11 @@ function ns.RegisterEvent(event, handler)
   table.insert(handlers[event], handler)
 end
 
+-- Key for per-character saved data.
+function ns.CharacterKey()
+  return UnitName("player") .. "-" .. GetRealmName()
+end
+
 eventFrame:SetScript("OnEvent", function(_, event, ...)
   for _, handler in ipairs(handlers[event]) do
     handler(...)
@@ -37,6 +42,11 @@ ns.RegisterEvent("ADDON_LOADED", function(loadedName)
   ProfessionRecipeProfitDB = ProfessionRecipeProfitDB or {}
   ns.db = ProfessionRecipeProfitDB
   ns.db.nameIndex = ns.db.nameIndex or {}
+  -- characterKey -> professionID -> { name, scanned, recipes = { { recipeID, icon, category } } }
+  ns.db.unlearned = ns.db.unlearned or {}
+  -- spellID -> { item = recipe itemID, skill = required skill level }, learned from
+  -- recipe item tooltips and trainer visits.
+  ns.db.recipeExtra = ns.db.recipeExtra or {}
 end)
 
 SLASH_PROFESSIONRECIPEPROFIT1 = "/prp"
@@ -45,6 +55,8 @@ SlashCmdList.PROFESSIONRECIPEPROFIT = function(msg)
   if cmd == "debug" then
     ns.db.debug = not ns.db.debug
     ns.Print("debug %s", ns.db.debug and "on" or "off")
+  elseif cmd == "unlearned" or cmd == "u" then
+    ns.UI.ToggleUnlearned()
   elseif cmd == "status" then
     for professionID, entry in pairs(ns.db.nameIndex) do
       local info = not entry.name and C_TradeSkillUI.GetProfessionInfoBySkillLineID
