@@ -19,4 +19,4 @@ UI\Common.lua
 UI\Professions.lua
 UI\Trainer.lua
 UI\RecipeItemTooltip.lua
-UI\Unlearned.lua
+UI\RecipeList.lua

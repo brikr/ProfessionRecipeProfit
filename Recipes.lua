@@ -84,16 +84,19 @@ local function UpdateNameIndex()
   end
 
   -- Learned status changes without the recipe count changing, so this is rescanned every time.
-  local unlearned = {}
+  local recipes = {}
   local categoryNames = {}
+  local loggedFields = false
   for _, recipeID in ipairs(recipeIDs) do
     local recipeInfo = C_TradeSkillUI.GetRecipeInfo(recipeID)
     if recipeInfo then
       if byName and recipeInfo.name then
         byName[recipeInfo.name] = recipeID
       end
-      if recipeInfo.learned == false and not recipeInfo.hiddenUnlessLearned then
-        if #unlearned == 0 and ns.db.debug then
+      local learned = recipeInfo.learned ~= false
+      if learned or not recipeInfo.hiddenUnlessLearned then
+        if not loggedFields and not learned and ns.db.debug then
+          loggedFields = true
           -- Shows which fields this client provides (e.g. if a skill requirement exists).
           local keys = {}
           for key, value in pairs(recipeInfo) do
@@ -107,8 +110,9 @@ local function UpdateNameIndex()
           local categoryInfo = C_TradeSkillUI.GetCategoryInfo and C_TradeSkillUI.GetCategoryInfo(categoryID)
           categoryNames[categoryID] = categoryInfo and categoryInfo.name or false
         end
-        table.insert(unlearned, {
+        table.insert(recipes, {
           recipeID = recipeID,
+          learned = learned or nil,
           icon = recipeInfo.icon,
           category = categoryID and categoryNames[categoryID] or nil,
         })
@@ -122,19 +126,20 @@ local function UpdateNameIndex()
   end
 
   local characterKey = ns.CharacterKey()
-  ns.db.unlearned[characterKey] = ns.db.unlearned[characterKey] or {}
-  ns.db.unlearned[characterKey][professionID] = { name = info.professionName, scanned = time(), recipes = unlearned }
-  ns.Debug("%d unlearned recipes for profession %d", #unlearned, professionID)
-  if ns.UI.RefreshUnlearned then
-    ns.UI.RefreshUnlearned()
+  ns.db.professions[characterKey] = ns.db.professions[characterKey] or {}
+  ns.db.professions[characterKey][professionID] = { name = info.professionName, scanned = time(), recipes = recipes }
+  ns.Debug("%d recipes saved for profession %d", #recipes, professionID)
+  if ns.UI.RefreshRecipeList then
+    ns.UI.RefreshRecipeList()
   end
 end
 
--- Unlearned recipes ------------------------------------------------------------
+-- Saved recipe lists -------------------------------------------------------------
 
--- professionID -> { name, scanned, recipes } for the current character.
-function Recipes.GetUnlearned()
-  return ns.db.unlearned[ns.CharacterKey()] or {}
+-- professionID -> { name, scanned, recipes = { { recipeID, learned, icon, category } } }
+-- for the current character.
+function Recipes.GetProfessions()
+  return ns.db.professions[ns.CharacterKey()] or {}
 end
 
 local IsSpellKnown = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsPlayerSpell
@@ -144,18 +149,18 @@ function Recipes.IsLearned(recipeID)
 end
 
 -- Learning a recipe away from the profession window (e.g. at a trainer) doesn't rescan,
--- so drop it from the saved list directly.
+-- so mark it in the saved list directly.
 local function OnSpellLearned(spellID)
   if type(spellID) ~= "number" then
     return
   end
-  for _, profession in pairs(Recipes.GetUnlearned()) do
-    for i = #profession.recipes, 1, -1 do
-      if profession.recipes[i].recipeID == spellID then
-        table.remove(profession.recipes, i)
+  for _, profession in pairs(Recipes.GetProfessions()) do
+    for _, saved in ipairs(profession.recipes) do
+      if saved.recipeID == spellID and not saved.learned then
+        saved.learned = true
         ns.Debug("learned recipe %d", spellID)
-        if ns.UI.RefreshUnlearned then
-          ns.UI.RefreshUnlearned()
+        if ns.UI.RefreshRecipeList then
+          ns.UI.RefreshRecipeList()
         end
       end
     end
@@ -319,8 +324,8 @@ local function ScanTrainer()
       SetSkillRequirement(spellID, skill)
     end
   end
-  if ns.UI.RefreshUnlearned then
-    ns.UI.RefreshUnlearned()
+  if ns.UI.RefreshRecipeList then
+    ns.UI.RefreshRecipeList()
   end
 end
 ns.RegisterEvent("TRAINER_SHOW", ScanTrainer)

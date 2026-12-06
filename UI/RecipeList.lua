@@ -1,7 +1,7 @@
 local _, ns = ...
 
--- Window listing the current character's unlearned recipes (scanned whenever a
--- profession window is opened) with their cost / value / profit.
+-- Window listing the current character's recipes (scanned whenever a profession
+-- window is opened) with their cost / value / profit, optionally unlearned only.
 
 local UI = ns.UI
 
@@ -50,7 +50,7 @@ local function FormatDifficulty(learn, yellow, green, gray)
   return table.concat(parts, " ")
 end
 
-local state = { sortKey = "profit", ascending = false, search = "" }
+local state = { sortKey = "profit", ascending = false, search = "", unlearnedOnly = true }
 local frame
 
 local function Compare(a, b)
@@ -84,14 +84,20 @@ end
 
 local function BuildEntries(professionID, profession)
   local entries = {}
+  local unlearned = 0
   for _, saved in ipairs(profession.recipes) do
-    local recipe = not ns.Recipes.IsLearned(saved.recipeID) and ns.Recipes.Get(saved.recipeID)
+    local learned = saved.learned or ns.Recipes.IsLearned(saved.recipeID)
+    local recipe = not (learned and state.unlearnedOnly) and ns.Recipes.Get(saved.recipeID)
     local name = recipe and (recipe.name or ("Recipe " .. saved.recipeID))
     if recipe and (state.search == "" or name:lower():find(state.search, 1, true)) then
       local result = ns.Pricing.GetRecipeProfit(recipe)
+      if not learned then
+        unlearned = unlearned + 1
+      end
       table.insert(entries, {
         recipeID = saved.recipeID,
         recipe = recipe,
+        learned = learned,
         professionID = professionID,
         skill = ns.Recipes.GetSkillRequirement(saved.recipeID),
         name = name,
@@ -108,7 +114,7 @@ local function BuildEntries(professionID, profession)
   for index, entry in ipairs(entries) do
     entry.index = index
   end
-  return entries
+  return entries, unlearned
 end
 
 -- Rows ------------------------------------------------------------------------
@@ -138,6 +144,9 @@ local function ShowRowTooltip(row)
   GameTooltip:AddLine(" ")
   if entry.category then
     GameTooltip:AddLine(GRAY:WrapTextInColorCode(entry.category))
+  end
+  if not (entry.learned or state.unlearnedOnly) then
+    GameTooltip:AddLine("Not learned", RED_FONT_COLOR:GetRGB())
   end
   local difficulty = FormatDifficulty(entry.skill, ns.Recipes.GetDifficulty(entry.recipeID))
   if difficulty then
@@ -215,6 +224,8 @@ local function InitRow(row, entry)
   row.entry = entry
   row.stripe:SetShown(entry.index % 2 == 0)
   row.icon:SetTexture(entry.icon or (entry.recipe.outputItemID and C_Item.GetItemIconByID(entry.recipe.outputItemID)) or 134400)
+  -- With learned recipes listed too, unlearned ones get a desaturated icon.
+  row.icon:SetDesaturated(not (entry.learned or state.unlearnedOnly))
 
   local name = row.columns.name
   name:SetText(entry.name)
@@ -233,7 +244,7 @@ local function InitRow(row, entry)
   row.columns.value:SetText(entry.value and Pricing.FormatShort(entry.value, true) or GRAY:WrapTextInColorCode("no price"))
   if entry.skill then
     local current = GetCurrentSkill(entry.professionID)
-    local color = (current and entry.skill > current) and RED_FONT_COLOR or HIGHLIGHT_FONT_COLOR
+    local color = (not entry.learned and current and entry.skill > current) and RED_FONT_COLOR or HIGHLIGHT_FONT_COLOR
     row.columns.skill:SetText(color:WrapTextInColorCode(tostring(entry.skill)))
   else
     row.columns.skill:SetText(GRAY:WrapTextInColorCode("?"))
@@ -281,7 +292,7 @@ end
 
 local function GetSortedProfessions()
   local list = {}
-  for professionID, profession in pairs(ns.Recipes.GetUnlearned()) do
+  for professionID, profession in pairs(ns.Recipes.GetProfessions()) do
     table.insert(list, { id = professionID, profession = profession })
   end
   table.sort(list, function(a, b)
@@ -345,26 +356,32 @@ function Refresh()
   UpdateHeaders()
 
   local profession = selected and selected.profession
-  SetTitle(profession and ("Unlearned Recipes - " .. (profession.name or "")) or "Unlearned Recipes")
+  local title = state.unlearnedOnly and "Unlearned Recipes" or "Recipes"
+  SetTitle(profession and (title .. " - " .. (profession.name or "")) or title)
 
-  local entries = profession and BuildEntries(selected.id, profession) or {}
+  local entries, unlearned = {}, 0
+  if profession then
+    entries, unlearned = BuildEntries(selected.id, profession)
+  end
   frame.scrollBox:SetDataProvider(CreateDataProvider(entries), ScrollBoxConstants.RetainScrollPosition)
 
   if not profession then
-    frame.emptyText:SetText("Open a profession window to scan its unlearned recipes.")
+    frame.emptyText:SetText("Open a profession window to scan its recipes.")
   elseif #entries == 0 then
-    frame.emptyText:SetText(state.search ~= "" and "No matching recipes." or "No unlearned recipes.")
+    frame.emptyText:SetText(state.search ~= "" and "No matching recipes."
+      or (state.unlearnedOnly and "No unlearned recipes." or "No recipes."))
   end
   frame.emptyText:SetShown(#entries == 0)
 
   if profession then
-    frame.status:SetText(string.format("%d recipes · scanned %s",
-      #entries, date("%b %d %H:%M", profession.scanned)))
+    local count = state.unlearnedOnly and string.format("%d recipes", #entries)
+      or string.format("%d recipes (%d unlearned)", #entries, unlearned)
+    frame.status:SetText(string.format("%s · scanned %s", count, date("%b %d %H:%M", profession.scanned)))
   else
     frame.status:SetText("")
   end
 end
-UI.RefreshUnlearned = Refresh
+UI.RefreshRecipeList = Refresh
 
 local function CreateHeaders()
   local bar = CreateFrame("Frame", nil, frame)
@@ -407,7 +424,7 @@ local function CreateHeaders()
 end
 
 local function CreateWindow()
-  frame = CreateFrame("Frame", "ProfessionRecipeProfitUnlearnedFrame", UIParent, "ButtonFrameTemplate")
+  frame = CreateFrame("Frame", "ProfessionRecipeProfitRecipeListFrame", UIParent, "ButtonFrameTemplate")
   -- New frames start shown; start hidden so the first toggle opens it (and fires OnShow).
   frame:Hide()
   if ButtonFrameTemplate_HidePortrait then
@@ -458,11 +475,37 @@ local function CreateWindow()
     state.search = strtrim(self:GetText()):lower()
     Refresh()
   end)
+
+  local unlearnedOnly = CreateFrame("CheckButton", nil, frame, "UICheckButtonTemplate")
+  unlearnedOnly:SetSize(24, 24)
+  unlearnedOnly:SetPoint("RIGHT", search, "LEFT", -100, 0)
+  local label = unlearnedOnly.Text or unlearnedOnly.text or unlearnedOnly:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  label:ClearAllPoints()
+  label:SetPoint("LEFT", unlearnedOnly, "RIGHT", 0, 1)
+  label:SetFontObject("GameFontNormalSmall")
+  label:SetText("Unlearned only")
+  unlearnedOnly:SetScript("OnClick", function(self)
+    state.unlearnedOnly = self:GetChecked() and true or false
+    Refresh()
+  end)
+  frame.unlearnedOnly = unlearnedOnly
 end
 
-function UI.ToggleUnlearned()
+-- Opens the window listing unlearned recipes only, or all of them. Running the same
+-- command again closes it; the other one switches the list.
+function UI.ToggleRecipeList(unlearnedOnly)
   if not frame then
     CreateWindow()
   end
-  frame:SetShown(not frame:IsShown())
+  if frame:IsShown() and state.unlearnedOnly == unlearnedOnly then
+    frame:Hide()
+    return
+  end
+  state.unlearnedOnly = unlearnedOnly
+  frame.unlearnedOnly:SetChecked(unlearnedOnly)
+  if frame:IsShown() then
+    Refresh()
+  else
+    frame:Show()
+  end
 end
