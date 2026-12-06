@@ -188,13 +188,31 @@ end
 
 -- Recipe items -----------------------------------------------------------------
 
+-- recipe itemID -> spellID from the baked game data.
+local bakedItemSpells
+local function GetBakedItemSpell(itemID)
+  if not bakedItemSpells then
+    bakedItemSpells = {}
+    for spellID, baked in pairs(ns.RecipeData and ns.RecipeData.recipes or {}) do
+      if baked[2] > 0 then
+        bakedItemSpells[baked[2]] = spellID
+      end
+    end
+  end
+  return bakedItemSpells[itemID]
+end
+
 local recipeItemCache = {}
 
 function Recipes.GetForRecipeItem(itemID, itemName)
   local spellID = recipeItemCache[itemID]
   if not spellID then
     local _, itemSpellID = C_Item.GetItemSpell(itemID)
-    if itemSpellID and Recipes.Get(itemSpellID) then
+    local bakedSpellID = GetBakedItemSpell(itemID)
+    if bakedSpellID and Recipes.Get(bakedSpellID) then
+      spellID = bakedSpellID
+      ns.Debug("item %d -> spell %d (baked)", itemID, spellID)
+    elseif itemSpellID and Recipes.Get(itemSpellID) then
       spellID = itemSpellID
       ns.Debug("item %d -> spell %d (item spell)", itemID, spellID)
     else
@@ -211,9 +229,19 @@ function Recipes.GetForRecipeItem(itemID, itemName)
   return Recipes.Get(spellID)
 end
 
--- Recipe item / skill requirement memory -----------------------------------------
--- Recipe data has no link back to its recipe item or required skill, so both are
--- remembered whenever they're seen (recipe item tooltips, trainer visits).
+-- Recipe item / skill requirement --------------------------------------------------
+-- The game API has no link from a recipe to its recipe item or required skill. Both
+-- are baked in from the game data (Data/RecipeData.lua), but trainer-only recipes
+-- aren't covered there, so anything seen in game (recipe item tooltips, trainer
+-- visits) is remembered too and takes precedence.
+
+local bakedRecipes = ns.RecipeData and ns.RecipeData.recipes or {}
+
+local function GetBaked(spellID, field)
+  local baked = bakedRecipes[spellID]
+  local value = baked and baked[field]
+  return value and value > 0 and value or nil
+end
 
 local function GetExtra(spellID, create)
   local extra = ns.db.recipeExtra[spellID]
@@ -260,12 +288,22 @@ end
 
 function Recipes.GetRecipeItem(spellID)
   local extra = GetExtra(spellID)
-  return extra and extra.item
+  return extra and extra.item or GetBaked(spellID, 2)
 end
 
 function Recipes.GetSkillRequirement(spellID)
   local extra = GetExtra(spellID)
-  return extra and extra.skill
+  return extra and extra.skill or GetBaked(spellID, 1)
+end
+
+-- Ranks where the recipe turns yellow, green and gray (no more skill ups), or nil.
+function Recipes.GetDifficulty(spellID)
+  local yellow, gray = GetBaked(spellID, 3), GetBaked(spellID, 4)
+  if not gray then
+    return nil
+  end
+  local green = yellow and math.floor((yellow + gray) / 2)
+  return yellow, green, gray
 end
 
 -- Record the skill requirement of every recipe the trainer lists.

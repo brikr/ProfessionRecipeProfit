@@ -13,6 +13,7 @@
 Core.lua
 Options.lua
 Pricing.lua
+Data\RecipeData.lua
 Recipes.lua
 UI\Common.lua
 UI\Professions.lua

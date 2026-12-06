@@ -5,11 +5,11 @@ WoW Forever addon that shows estimated crafting profit using [Auctionator](https
 - **Profession window**: Cost / Value / Profit under the selected recipe's reagents, plus a profit tag on each recipe row.
 - **Trainer**: profit lines on the tooltip of trainable recipes.
 - **Recipe items**: profit lines on recipe tooltips (bags, AH, vendors).
-- **Unlearned recipes** (`/prp unlearned`): a window listing the recipes your character hasn't learned yet, per profession, with sortable Cost / Value / Profit columns, a search box, and reagent breakdowns on hover. Each profession's list is saved per character when you open its profession window. Recipe data doesn't include the recipe item or required skill, so the addon remembers them when it sees them: skill levels from trainer visits and recipe item tooltips, and the recipe item from its tooltip (the window then shows that item's tooltip instead of the recipe spell).
+- **Unlearned recipes** (`/prp unlearned`): a window listing the recipes your character hasn't learned yet, per profession, with sortable Cost / Value / Profit columns, a search box, and reagent breakdowns on hover. Each profession's list is saved per character when you open its profession window. Required skill, recipe item and difficulty breakpoints (orange / yellow / green / gray) come from game data baked into the addon (`Data/RecipeData.lua`); the window shows the recipe item's tooltip when there is one. Trainer-only recipes aren't in that data, so their skill level is picked up when you visit a trainer.
 
 Profit = output AH price × quantity × 0.95 (AH cut) − reagent cost. Reagent cost uses the cheaper of the AH price and the merchant price Auctionator has seen (Auctionator records a vendor's prices when you open it). `?` / "unpriced" means some reagents have no price yet, so cost is understated.
 
-Recipe items and trainer entries are matched to recipes by name, using an index built the first time you open each profession window (rebuilt only when that profession's recipe count changes). Until then, recipe tooltips show a hint.
+Recipe items are matched to recipes through the baked data. Trainer entries (and recipe items missing from that data) are matched by name, using an index built the first time you open each profession window (rebuilt only when that profession's recipe count changes). Until then, recipe tooltips show a hint.
 
 ## Commands
 
@@ -27,3 +27,12 @@ powershell -ExecutionPolicy Bypass -File scripts/watch.ps1
 ```
 
 Pass `-AddOnsPath "<path>\Interface\AddOns"` to target a different install. It deploys to `AddOns\ProfessionRecipeProfit`, skipping `scripts/` and dot-files.
+
+### Recipe data
+
+`Data/RecipeData.lua` is generated from [wago.tools](https://wago.tools) DB2 exports (SkillLine, SkillLineAbility, ItemEffect, ItemXItemEffect, ItemSparse). Regenerate it after a patch:
+
+```bash
+python scripts/build_recipe_data.py                  # latest wowf build
+python scripts/build_recipe_data.py --build 1.60.1.71309
+```

@@ -30,6 +30,26 @@ local function GetCurrentSkill(professionID)
   end
 end
 
+-- Recipe difficulty colors, as in the profession window.
+local DIFFICULTY_COLORS = {
+  CreateColor(1, 0.5, 0.25), -- orange: guaranteed skill up
+  CreateColor(1, 1, 0), -- yellow
+  CreateColor(0.25, 0.75, 0.25), -- green
+  CreateColor(0.5, 0.5, 0.5), -- gray: no skill up
+}
+
+-- "245 265 275 285" in difficulty colors (unknown ranks as "?"), or nil without data.
+local function FormatDifficulty(learn, yellow, green, gray)
+  if not (learn or gray) then
+    return nil
+  end
+  local parts = {}
+  for i, rank in ipairs({ learn or false, yellow or false, green or false, gray or false }) do
+    parts[i] = rank and DIFFICULTY_COLORS[i]:WrapTextInColorCode(tostring(rank)) or GRAY:WrapTextInColorCode("?")
+  end
+  return table.concat(parts, " ")
+end
+
 local state = { sortKey = "profit", ascending = false, search = "" }
 local frame
 
@@ -103,8 +123,8 @@ local function ShowRowTooltip(row)
   end
   local recipe = entry.recipe
   GameTooltip:SetOwner(row, "ANCHOR_RIGHT")
-  -- Prefer the recipe item's own tooltip (it shows the skill requirement); it's only
-  -- known once the item has been seen. Otherwise show the recipe spell, as trainers do.
+  -- Prefer the recipe item's own tooltip (it shows the skill requirement); trainer-only
+  -- recipes have none, so show the recipe spell, as trainers do.
   local recipeItemID = ns.Recipes.GetRecipeItem(entry.recipeID)
   if recipeItemID then
     -- Our own lines are added below; keep the recipe item hook from duplicating them.
@@ -119,8 +139,9 @@ local function ShowRowTooltip(row)
   if entry.category then
     GameTooltip:AddLine(GRAY:WrapTextInColorCode(entry.category))
   end
-  if entry.skill and not recipeItemID then
-    GameTooltip:AddLine(string.format("Requires skill %d", entry.skill), 1, 1, 1)
+  local difficulty = FormatDifficulty(entry.skill, ns.Recipes.GetDifficulty(entry.recipeID))
+  if difficulty then
+    GameTooltip:AddLine("Difficulty: " .. difficulty, 1, 1, 1)
   end
   GameTooltip:AddLine(NORMAL_FONT_COLOR:WrapTextInColorCode("Reagents"))
   for _, reagent in ipairs(recipe.reagents) do
